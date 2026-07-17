@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.1.12</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>com.rsh.sbl</groupId>
+  <artifactId>spring-batch-lab</artifactId>
+  <version>1.0-SNAPSHOT</version>
+  <name>spring-batch-lab</name>
+  <description>Spring Batch Lab</description>
+
+  <!-- Version properties -->
+  <properties>
+    <java.version>17</java.version>
+    <postgres.version>42.6.2</postgres.version>
+    <spring.batch.version>5.1.0</spring.batch.version>
+  </properties>
+
+  <dependencies>
+    <!-- Web / Actuator for monitoring -->
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <configuration>
+          <excludes>
+            <exclude>
+              <groupId>org.projectlombok</groupId>
+              <artifactId>lombok</artifactId>
+            </exclude>
+          </excludes>
+        </configuration>
+      </plugin>
+      <!-- Failsafe runs *IT integration tests (e.g. ServiceSyncEndToEndIT via Testcontainers)
+           in the `verify` phase, separate from fast unit tests in `test`. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <executions>
+          <execution>
+            <goals>
+              <goal>integration-test</goal>
+              <goal>verify</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
