@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:15
+    container_name: vms-postgres
+    environment:
+      POSTGRES_DB: vms
+      POSTGRES_USER: vms
+      POSTGRES_PASSWORD: vms
+    ports:
+      - "5432:5432"
+    volumes:
+      - vms-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vms -d vms"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  vms-pgdata:

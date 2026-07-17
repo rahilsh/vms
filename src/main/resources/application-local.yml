@@ -1,0 +1,45 @@
+# =====================================================================
+# LOCAL profile: run the full Snowflake -> VMS flow WITHOUT Snowflake.
+#
+# The "Snowflake" datasource is pointed at the SAME local Postgres, and a
+# VEHICLE_SERVICE_VW table (seeded by the local-* changesets in
+# V1__vms_service_sync_schema.sql, contexts=local) mimics the Snowflake source
+# view. This exercises the entire flow end-to-end:
+# reader -> processor -> upsert writer -> partitioning -> watermark.
+#
+# Start Postgres with:  docker-compose -f docker/docker-compose.yml up -d
+# Run app with:         SPRING_PROFILES_ACTIVE=local mvn spring-boot:run
+# =====================================================================
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/vms
+    username: vms
+    password: vms
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  liquibase:
+    enabled: true
+    contexts: local
+
+# Point the "Snowflake" reader at the local Postgres (same DB) and use the
+# Postgres hash function so partitioning works locally.
+snowflake:
+  jdbc-url: jdbc:postgresql://localhost:5432/vms
+  user: vms
+  password: vms
+  # warehouse/db/schema/role are ignored by the Postgres driver; harmless.
+
+vms:
+  sync:
+    partition-count: 4                      # smaller for local
+    partition-hash-expr: "MOD(ABS(hashtextextended(VIN, 0)), ?)"  # Postgres hash
+    work-initial-delay-ms: 3000
+    work-poll-ms: 5000
+    # Fast cron for demoing the nightly seed (every 2 minutes). Override as needed.
+    incremental-cron: "0 */2 * * * *"
+
+logging:
+  level:
+    com.vms: DEBUG
+    org.springframework.batch: INFO

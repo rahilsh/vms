@@ -1,0 +1,28 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:vms;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: none
+  liquibase:
+    enabled: false
+  sql:
+    init:
+      mode: always
+  batch:
+    jdbc:
+      initialize-schema: always
+    job:
+      enabled: false
+
+vms:
+  sync:
+    scheduler-enabled: false
+
+snowflake:
+  jdbc-url: jdbc:snowflake://testaccount.snowflakecomputing.com
+  user: test
+  password: test

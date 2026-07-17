@@ -1,0 +1,94 @@
+spring:
+  application:
+    name: vms
+
+  # ---- VMS Postgres (main datasource: JPA, Batch metadata, ShedLock, business tables) ----
+  datasource:
+    url: ${VMS_DB_URL:jdbc:postgresql://localhost:5432/vms}
+    username: ${VMS_DB_USER:vms}
+    password: ${VMS_DB_PASSWORD:vms}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+      pool-name: vms-postgres-pool
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 100
+        order_inserts: true
+        order_updates: true
+
+  liquibase:
+    enabled: true
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+    contexts: ${VMS_LIQUIBASE_CONTEXTS:prod}
+
+  # Spring Batch: do NOT auto-run jobs on startup. Jobs are triggered by the scheduler
+  # (guarded by ShedLock) or by the REST launch endpoint.
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: never   # Batch metadata tables created via Liquibase migration
+
+  # Graceful shutdown: let in-flight chunk/HTTP requests complete on SIGTERM.
+  lifecycle:
+    timeout-per-shutdown-phase: 45s
+
+server:
+  shutdown: graceful
+
+# ---- Snowflake (read-only source) ----
+snowflake:
+  jdbc-url: ${SNOWFLAKE_URL:jdbc:snowflake://account.snowflakecomputing.com}
+  user: ${SNOWFLAKE_USER:}
+  password: ${SNOWFLAKE_PASSWORD:}
+  warehouse: ${SNOWFLAKE_WAREHOUSE:VMS_WH}
+  database: ${SNOWFLAKE_DB:VEHICLE}
+  schema: ${SNOWFLAKE_SCHEMA:SERVICE}
+  role: ${SNOWFLAKE_ROLE:VMS_READER}
+
+# ---- Batch sync tuning ----
+vms:
+  sync:
+    chunk-size: 500
+    fetch-size: 1000
+    skip-limit: 100          # tolerate up to N bad rows before failing the partition
+    retry-limit: 3
+    # ---- Parallel partitioning across pods ----
+    partition-count: ${VMS_PARTITION_COUNT:16}          # number of disjoint hash slices per run
+    # Dialect-specific hash-partition predicate (the trailing "?" binds totalPartitions).
+    #   Snowflake:        MOD(ABS(HASH(VIN)), ?)
+    #   Postgres (local): MOD(ABS(hashtextextended(VIN, 0)), ?)
+    partition-hash-expr: ${VMS_PARTITION_HASH_EXPR:MOD(ABS(HASH(VIN)), ?)}
+    partition-lease-seconds: ${VMS_PARTITION_LEASE_SECONDS:900} # dead-pod reclaim after no heartbeat
+    work-poll-ms: ${VMS_WORK_POLL_MS:30000}             # how often each pod looks for claimable partitions
+    work-initial-delay-ms: ${VMS_WORK_INITIAL_DELAY_MS:15000}
+    # Cron for seeding the nightly incremental run (default: 01:00 every day)
+    incremental-cron: ${VMS_INCREMENTAL_CRON:0 0 1 * * *}
+    scheduler-enabled: ${VMS_SCHEDULER_ENABLED:true}
+
+# ---- Monitoring ----
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,batch
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: always
+  metrics:
+    tags:
+      application: vms
+
+logging:
+  level:
+    com.vms: INFO
+    org.springframework.batch: INFO
