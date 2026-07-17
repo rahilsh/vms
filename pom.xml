@@ -22,7 +22,7 @@
     <java.version>17</java.version>
     <postgres.version>42.6.2</postgres.version>
     <spring.batch.version>5.1.0</spring.batch.version>
-    <jackson.version>2.15.3</jackson.version>
+    <jackson.version>2.18.9</jackson.version>
     <spring-retry.version>1.2.4.RELEASE</spring-retry.version>
     <invcommons.version>5.1.42-nebula</invcommons.version>
     <tomcat.version>10.1.52</tomcat.version>
