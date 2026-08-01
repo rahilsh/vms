@@ -4,9 +4,9 @@
     "connector.class": "io.debezium.connector.jdbc.JdbcSinkConnector",
     "tasks.max": "1",
 
-    "topics": "src.public.orders",
+    "topics": "src.ordersdb.orders",
 
-    "connection.url": "jdbc:postgresql://target-postgres:5432/analytics",
+    "connection.url": "jdbc:postgresql://target-postgres:5432/analytics?reWriteBatchedInserts=true",
     "connection.username": "postgres",
     "connection.password": "postgres",
 
@@ -16,6 +16,14 @@
     "delete.enabled": "true",
 
     "schema.evolution": "none",
-    "table.name.format": "order_summary"
+    "table.name.format": "order_summary",
+
+    "batch.size": "3000",
+
+    "errors.tolerance": "all",
+    "errors.log.enable": "true",
+    "errors.deadletterqueue.topic.name": "dlq.order_summary",
+    "errors.deadletterqueue.topic.replication.factor": "1",
+    "errors.deadletterqueue.context.headers.enable": "true"
   }
 }

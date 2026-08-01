@@ -1,0 +1,24 @@
+{
+  "name": "orders-source",
+  "config": {
+    "connector.class": "io.debezium.connector.mysql.MySqlConnector",
+    "tasks.max": "1",
+
+    "database.hostname": "source-mysql",
+    "database.port": "3306",
+    "database.user": "debezium",
+    "database.password": "dbz",
+    "database.server.id": "184054",
+
+    "topic.prefix": "src",
+    "database.include.list": "ordersdb",
+    "table.include.list": "ordersdb.orders",
+
+    "schema.history.internal.kafka.bootstrap.servers": "kafka:9092",
+    "schema.history.internal.kafka.topic": "schema-history.orders",
+
+    "snapshot.mode": "initial",
+    "tombstones.on.delete": "true",
+    "time.precision.mode": "connect"
+  }
+}

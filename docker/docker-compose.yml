@@ -1,32 +1,30 @@
 services:
   # ---------------------------------------------------------------------------
-  # SOURCE Postgres — the system of record. Emits changes via logical decoding.
+  # SOURCE MySQL — system of record. Row-based binlog enables Debezium CDC.
   # ---------------------------------------------------------------------------
-  source-postgres:
-    image: postgres:16
-    container_name: source-postgres
+  source-mysql:
+    image: mysql:8.0
+    container_name: source-mysql
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: ordersdb
-    # wal_level=logical is required for CDC; the *_senders/slots give Debezium headroom.
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: ordersdb
     command:
-      - "postgres"
-      - "-c"
-      - "wal_level=logical"
-      - "-c"
-      - "max_wal_senders=10"
-      - "-c"
-      - "max_replication_slots=10"
+      - "--server-id=223344"
+      - "--log-bin=mysql-bin"
+      - "--binlog-format=ROW"
+      - "--binlog-row-image=FULL"
+      - "--gtid-mode=ON"
+      - "--enforce-gtid-consistency=ON"
+      - "--local-infile=1"
     ports:
-      - "5433:5432"
+      - "3306:3306"
     volumes:
-      - ./source-init:/docker-entrypoint-initdb.d
+      - ./source-init-mysql:/docker-entrypoint-initdb.d
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d ordersdb"]
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -proot --silent"]
       interval: 5s
       timeout: 5s
-      retries: 20
+      retries: 30
 
   # ---------------------------------------------------------------------------
   # TARGET Postgres — the replicated store the JDBC sink writes into.
@@ -77,7 +75,7 @@ services:
       retries: 20
 
   # ---------------------------------------------------------------------------
-  # Kafka Connect (Debezium image) — hosts the Debezium PG source connector
+  # Kafka Connect (Debezium image) — hosts the Debezium MySQL source connector
   # AND the Debezium JDBC sink connector (both bundled in this image).
   # ---------------------------------------------------------------------------
   connect:
@@ -86,7 +84,7 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
-      source-postgres:
+      source-mysql:
         condition: service_healthy
       target-postgres:
         condition: service_healthy
@@ -101,8 +99,7 @@ services:
       CONFIG_STORAGE_REPLICATION_FACTOR: 1
       OFFSET_STORAGE_REPLICATION_FACTOR: 1
       STATUS_STORAGE_REPLICATION_FACTOR: 1
-      # Default converters are JSON *with schemas* — required by the JDBC sink
-      # (it introspects field types), and works without a Schema Registry.
+      # Default converters are JSON *with schemas* — required by the JDBC sink.
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8083/ >/dev/null || exit 1"]
       interval: 10s
