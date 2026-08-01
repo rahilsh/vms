@@ -1,0 +1,21 @@
+{
+  "name": "order-summary-sink",
+  "config": {
+    "connector.class": "io.debezium.connector.jdbc.JdbcSinkConnector",
+    "tasks.max": "1",
+
+    "topics": "src.public.orders",
+
+    "connection.url": "jdbc:postgresql://target-postgres:5432/analytics",
+    "connection.username": "postgres",
+    "connection.password": "postgres",
+
+    "insert.mode": "upsert",
+    "primary.key.mode": "record_key",
+    "primary.key.fields": "order_id",
+    "delete.enabled": "true",
+
+    "schema.evolution": "none",
+    "table.name.format": "order_summary"
+  }
+}
