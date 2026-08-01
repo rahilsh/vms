@@ -1,4 +1,4 @@
-# Order CDC — real-time MySQL → Postgres replication
+# CDC — real-time MySQL → Postgres replication
 
 Streams **inserts, updates and deletes** from a source **MySQL** `orders` table into a
 target **Postgres** `order_summary` table in near-real-time, using **log-based CDC**.
