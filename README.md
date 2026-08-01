@@ -1,89 +1,99 @@
-# Order CDC — real-time Postgres → Postgres replication
+# Order CDC — real-time MySQL → Postgres replication
 
-Streams **inserts, updates and deletes** from a source Postgres `orders` table into a
-target Postgres `order_summary` table in near-real-time, using **log-based CDC**.
+Streams **inserts, updates and deletes** from a source **MySQL** `orders` table into a
+target **Postgres** `order_summary` table in near-real-time, using **log-based CDC**.
 
 ```
-SOURCE Postgres ──WAL──► Debezium PG source ──► Kafka topic ──► Debezium JDBC sink ──upsert/DELETE──► TARGET Postgres
-     (orders)              (logical decoding)     (src.public.orders)                                   (order_summary)
+SOURCE MySQL ──binlog(ROW)──► Debezium MySQL source ──► Kafka ──► Debezium JDBC sink ──upsert/DELETE──► TARGET Postgres
+   (orders)                     (reads binlog)          (src.ordersdb.orders)                            (order_summary)
 ```
 
-This is a **config-only** pipeline (no application code): two Kafka Connect connectors
-running on the Debezium image.
+Config-only pipeline (no application code): two Kafka Connect connectors on the Debezium image.
 
-## Why this design
+## Why CDC here (and not native replication)
 
-- **Log-based CDC (Debezium)** reads the source WAL, so it captures **deletes** and is
-  correct by construction — no `updated_at` polling, no boundary/commit-skew hazards.
-- **Kafka** decouples capture from load: the WAL is decoded **once**, then fan-out/scale
-  happens on the consumer side (topic partitions + sink tasks).
-- **Debezium JDBC sink** consumes Debezium change events natively: `upsert` on the primary
-  key, and `DELETE` on tombstones (`delete.enabled=true`, `primary.key.mode=record_key`).
-- **Idempotent** by key (`order_id`) → replays after a restart are no-ops (effectively-once
-  persistence on top of at-least-once delivery).
+- Source is **MySQL**, target is **Postgres** — heterogeneous, so native DB replication is impossible.
+- Even for Postgres→Postgres, native logical replication can filter rows/columns (PG15+) but
+  **cannot transform**; CDC over Kafka can (SMTs / ksqlDB) and decouples capture from load.
+- **Log-based CDC** captures **deletes** and is correct by construction (no `updated_at` polling,
+  no boundary/commit-skew hazards).
 
 ## Components (`docker/docker-compose.yml`)
 
 | Service | Purpose | Port |
 |---|---|---|
-| `source-postgres` | System of record (`orders`), `wal_level=logical` | 5433 |
+| `source-mysql` | System of record (`orders`), `binlog_format=ROW`, GTID | 3306 |
 | `target-postgres` | Replicated store (`order_summary`) | 5434 |
 | `kafka` | KRaft single-node broker (the backbone) | 9092 |
-| `connect` | Kafka Connect w/ Debezium source **and** JDBC sink | 8083 |
+| `connect` | Kafka Connect w/ Debezium MySQL source **and** JDBC sink | 8083 |
 
-## Run the end-to-end test
-
-Requires Docker (Colima works). One command brings up a clean stack, registers both
-connectors, and asserts snapshot + insert + update + **delete** propagation:
+## Scripts
 
 ```bash
-scripts/e2e-test.sh
+scripts/e2e-test.sh          # functional: snapshot + insert + update + DELETE propagation
+scripts/loadtest.sh [N] [B]  # perf: generate N rows (default 1,000,000, batch B=10,000) + stats
+scripts/reconcile.sh         # correctness: counts + exact key-set diff + DLQ check
+scripts/e2e-test.sh --down   # tear everything down
 ```
 
-Tear it down:
+Typical run: `e2e-test.sh` → `loadtest.sh` → `reconcile.sh`.
 
-```bash
-scripts/e2e-test.sh --down
-```
+## Measured results (local: Colima, 8 vCPU / 16 GB, single partition, `tasks.max=1`)
 
-## What the test proves
+1,000,000 rows, MySQL → Postgres:
 
-1. **Snapshot** — 3 seeded source rows appear in `order_summary`.
-2. **Insert** — a new `orders` row streams through.
-3. **Update** — a `status` change is applied to the target row.
-4. **Delete** — a hard delete in source removes the target row (tombstone → `DELETE`).
+| Metric | Value |
+|---|---|
+| Source insert rate | ~205,000 rows/s |
+| End-to-end catch-up (first insert → target fully caught up) | ~39 s |
+| Effective replication rate | ~25,600 rows/s |
+| Tail lag after last insert | ~34 s |
+| Missing rows / DLQ | 0 / 0 (reconciled identical) |
+| **Projection to 1B @ this rate** | **~10.8 h** (single partition/task) |
+
+### Scaling to 1 billion
+
+The numbers above are a **single-partition, single-task** baseline. 1B rows on a laptop is not
+realistic (~120 GB per side + hours). To run 1B on adequate hardware and cut the time roughly
+linearly:
+
+- Increase source topic **partitions** and sink **`tasks.max`** (parallel apply; keys route by
+  `order_id` so per-row order is preserved).
+- Raise sink `batch.size`; keep `reWriteBatchedInserts=true` on the JDBC URL.
+- Give Kafka/MySQL/Postgres real disk + memory; provision Kafka retention for the backlog.
+- Generate with a bigger `BATCH` and multiple concurrent writers.
+
+`loadtest.sh` prints the linear projection so you can size a target environment.
+
+## Reconciliation — finding & preventing missing rows
+
+**Prevent (correctness by construction):**
+- Idempotent **upsert on `order_id`** → no duplicates; replays after restart are no-ops.
+- **At-least-once** delivery (Kafka offsets + binlog position) → crashes re-read, never drop.
+- **DLQ** on the sink (`errors.tolerance=all` + `dlq.order_summary`) → a poison row is captured,
+  never silently lost. **Alerting on DLQ depth is the primary missing-row guard.**
+- Keep MySQL **binlog retention > max downtime**; monitor connector state/lag.
+
+**Detect (`scripts/reconcile.sh`):**
+- Row-count check (source vs target).
+- **Exact key-set diff** — lists any missing/extra `order_id`s.
+- **DLQ check** — any rejected rows.
+
+For huge tables, reconcile against a **watermark** where CDC has caught up, and scale the diff
+with **chunked counts → per-chunk checksums** (drill into mismatched chunks only). Cross-engine
+value hashing (MySQL vs Postgres) requires identical type/format normalization; a key-set + version
+diff avoids that pitfall. Tools like `data-diff` do cross-engine row-level reconciliation.
 
 ## Connector configs
 
-- [`connectors/source-postgres.json`](connectors/source-postgres.json) — Debezium Postgres source
-  (`pgoutput`, slot `debezium_slot`, publication `dbz_publication`, `tombstones.on.delete=true`).
+- [`connectors/source-mysql.json`](connectors/source-mysql.json) — Debezium MySQL source
+  (binlog, schema-history topic, `tombstones.on.delete=true`).
 - [`connectors/sink-postgres.json`](connectors/sink-postgres.json) — Debezium JDBC sink
-  (`insert.mode=upsert`, `delete.enabled=true`, `primary.key.mode=record_key`, `table.name.format=order_summary`).
-
-## Manual poking
-
-```bash
-# source
-docker compose -f docker/docker-compose.yml exec source-postgres \
-  psql -U postgres -d ordersdb -c "UPDATE orders SET status='DELIVERED' WHERE order_id='ORD-1';"
-
-# target (watch it change)
-docker compose -f docker/docker-compose.yml exec target-postgres \
-  psql -U postgres -d analytics -c "SELECT * FROM order_summary ORDER BY order_id;"
-
-# connector status
-curl -s localhost:8083/connectors/orders-source/status | jq
-```
-
-## Transformation
-
-`orders → order_summary` is 1:1 here. For light shaping use **SMTs** on the sink
-(rename/drop/cast/route); for derived fields or joins insert a **ksqlDB/Kafka Streams**
-stage between the source topic and the sink.
+  (`insert.mode=upsert`, `delete.enabled=true`, `primary.key.mode=record_key`, DLQ).
 
 ## Production notes
 
-- **Deletes** require `REPLICA IDENTITY FULL` (or key in the identity) on the source table — set in the init SQL.
-- Monitor **replication-slot lag** (`pg_replication_slots`) — a stalled sink pins WAL and can fill the source disk.
-- **Source failover**: logical slots aren't replicated to standbys pre-PG16; use failover slots or re-snapshot.
-- Scale throughput with more topic **partitions** + sink **tasks.max**; keys route by `order_id` so per-row order is preserved.
+- **Deletes** need `binlog_row_image=FULL` on MySQL (set in compose) so tombstones carry the key.
+- Monitor MySQL binlog disk and Kafka consumer lag; a stalled sink backs pressure up the chain.
+- **Source failover**: point Debezium at a stable endpoint; GTID makes re-attach after failover safe.
+- Scale throughput via partitions + `tasks.max`; keys route by `order_id` (per-row order preserved).
